@@ -412,6 +412,166 @@ public sealed class QQOfficialGatewayTests
     }
 
     [TestMethod]
+    [DataRow("c2c", 2, "C2C_MESSAGE_CREATE", QQOfficialTargetKind.User, "user-id")]
+    [DataRow("group", 1, "GROUP_AT_MESSAGE_CREATE", QQOfficialTargetKind.Group, "group-id")]
+    public async Task ReplacingAnOlderPanelRecallsOnlyThatPanelAfterDelivery(
+        string scene, int chatType, string eventType, QQOfficialTargetKind kind, string target)
+    {
+        var h = new Harness();
+        h.Options.RecallReplacedPanels = true;
+        await h.Gateway.ReloadAsync();
+        h.Core.CommandResponse = Panel("first", "sibling");
+        await h.Handler.HandleAsync(Event(eventType, "/ping", id: "request1"));
+        h.Core.CommandResponse = Panel("unrelated");
+        await h.Handler.HandleAsync(Event(eventType, "/ping", id: "request2"));
+        Assert.HasCount(0, h.Api.Recalls);
+
+        h.Core.CallbackResponse = Panel("next");
+        await h.Handler.HandleAsync(Interaction(scene, chatType, id: "a", payload: "first"));
+        Assert.AreEqual((kind, target, "sent-1", 3), h.Api.Recalls.Single());
+        Assert.AreEqual("sent-3", h.Core.Bindings.Last().MessageId);
+        Assert.AreEqual("INTERACTION_CREATE:a", h.Api.Sends.Last().Request.EventId);
+        Assert.IsNull(h.Api.Sends.Last().Request.MessageId);
+
+        h.Core.CallbackResponse = Panel("again");
+        await h.Handler.HandleAsync(Interaction(scene, chatType, id: "b", payload: "next", messageId: "sent-3"));
+        Assert.AreEqual((kind, target, "sent-3", 4), h.Api.Recalls.Last());
+        h.Core.CallbackResponse = Panel("another");
+        await h.Handler.HandleAsync(Interaction(scene, chatType, id: "c", payload: "sibling"));
+        Assert.HasCount(2, h.Api.Recalls);
+    }
+
+    [TestMethod]
+    public async Task PanelRecallIsOptInAndExpiresAtTwoMinutes()
+    {
+        var clock = new Clock();
+        var h = new Harness(clock);
+        await h.Gateway.ReloadAsync();
+        h.Core.CommandResponse = Panel("original");
+        await h.Handler.HandleAsync(Event("C2C_MESSAGE_CREATE", "/ping"));
+        h.Core.CallbackResponse = Panel("disabled");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, payload: "original", messageId: "sent-1"));
+        Assert.HasCount(0, h.Api.Recalls);
+
+        h.Options.RecallReplacedPanels = true;
+        await h.Handler.HandleAsync(Event("C2C_MESSAGE_CREATE", "/ping", id: "fresh"));
+        clock.Now += TimeSpan.FromMinutes(2);
+        h.Core.CallbackResponse = Panel("fresh");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, id: "expired", payload: "original", messageId: "sent-3"));
+        Assert.HasCount(0, h.Api.Recalls);
+        clock.Now += TimeSpan.FromSeconds(119);
+        h.Core.CallbackResponse = Panel("last");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, id: "valid", payload: "fresh"));
+        Assert.AreEqual("sent-4", h.Api.Recalls.Single().MessageId);
+    }
+
+    [TestMethod]
+    public async Task GroupRecallRejectsWrongUserChatMessagePayloadAndQuickMenu()
+    {
+        var h = new Harness();
+        h.Options.RecallReplacedPanels = true;
+        await h.Gateway.ReloadAsync();
+        h.Core.CommandResponse = Panel("original");
+        await h.Handler.HandleAsync(Event("GROUP_AT_MESSAGE_CREATE", "/ping"));
+        foreach (var evt in new[]
+        {
+            Interaction("group", 1, "member", member: "other", payload: "original"),
+            Interaction("group", 1, "room", group: "other", payload: "original"),
+            Interaction("group", 1, "wrong-id", messageId: "other-message", payload: "original"),
+            Interaction("group", 1, "unknown", messageId: "sent-1", payload: "unknown"),
+            Interaction("group", 1, "menu", type: 12, payload: "original")
+        })
+        {
+            h.Core.CallbackResponse = Panel("new-" + evt.Id);
+            await h.Handler.HandleAsync(evt);
+        }
+        Assert.HasCount(0, h.Api.Recalls);
+        h.Core.CallbackResponse = Panel("valid");
+        await h.Handler.HandleAsync(Interaction("group", 1, "correct", payload: "original"));
+        Assert.AreEqual("sent-1", h.Api.Recalls.Single().MessageId);
+    }
+
+    [TestMethod]
+    public async Task ResultsNotificationsAndErrorsNeverCausePanelRecall()
+    {
+        var h = new Harness();
+        h.Options.RecallReplacedPanels = true;
+        await h.Gateway.ReloadAsync();
+        h.Core.CommandResponse = Panel("plain", "error", "numbered");
+        await h.Handler.HandleAsync(Event("C2C_MESSAGE_CREATE", "/ping"));
+        h.Core.CallbackResponse = Response(("签到成功", ""));
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "result", payload: "plain"));
+        h.Core.CallbackResponse = Panel("failed");
+        h.Core.CallbackResponse.Code = 1;
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "failed", payload: "error"));
+        h.Options.KeyboardMode = QQOfficialKeyboardMode.Numbered;
+        h.Core.CallbackResponse = Panel("fallback");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "fallback", payload: "numbered"));
+        h.Options.KeyboardMode = QQOfficialKeyboardMode.Native;
+        await h.Sender.SendNotificationAsync(BotNotificationEvent.Create(BotPlatform.QqOfficial, h.Options.BotInstanceId,
+            "qqbot:12345:user:user-id", ["通知"], DateTimeOffset.UtcNow, ["token"],
+            [new BotNotificationKeyboard([new([new("打开", "notification")])])]));
+        h.Core.CallbackResponse = Panel("new");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "open", payload: "notification", messageId: "sent-5"));
+        Assert.HasCount(6, h.Api.Sends);
+        Assert.HasCount(0, h.Api.Recalls);
+    }
+
+    [TestMethod]
+    public async Task OnlyFullySentAndBoundPanelsCanReplaceThePreviousOne()
+    {
+        var h = new Harness();
+        h.Options.RecallReplacedPanels = true;
+        await h.Gateway.ReloadAsync();
+        h.Core.CommandResponse = Panel("send", "bind", "success");
+        await h.Handler.HandleAsync(Event("C2C_MESSAGE_CREATE", "/ping"));
+        h.Core.CallbackResponse = Panel("one");
+        h.Core.CallbackResponse.Qq.Messages.Add(Panel("two").Qq.Messages.Single());
+        h.Api.SendException = new HttpRequestException("fixture");
+        h.Api.FailSendNumber = 3;
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            h.Handler.HandleAsync(Interaction("c2c", 2, "partial", payload: "send")));
+        h.Core.BindSucceeds = false;
+        h.Core.CallbackResponse = Panel("unbound");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "unbound", payload: "bind"));
+        Assert.HasCount(0, h.Api.Recalls);
+        h.Core.BindSucceeds = true;
+        h.Core.CallbackResponse = Panel("final");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "bound", payload: "success"));
+        Assert.AreEqual("sent-1", h.Api.Recalls.Single().MessageId);
+    }
+
+    [TestMethod]
+    public async Task FailedRecallDoesNotReplaySendOrPreventNextReplacement()
+    {
+        var h = new Harness();
+        h.Options.RecallReplacedPanels = true;
+        await h.Gateway.ReloadAsync();
+        h.Core.CommandResponse = Panel("first");
+        await h.Handler.HandleAsync(Event("C2C_MESSAGE_CREATE", "/ping"));
+        h.Core.CallbackResponse = Panel("next");
+        h.Api.RecallException = new QQBotApiException(System.Net.HttpStatusCode.BadRequest, 40064004);
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "a", payload: "first"));
+        Assert.HasCount(2, h.Api.Sends);
+        Assert.HasCount(1, h.Api.Recalls);
+        h.Api.RecallException = null;
+        h.Core.CallbackResponse = Panel("last");
+        await h.Handler.HandleAsync(Interaction("c2c", 2, "b", payload: "next"));
+        Assert.HasCount(3, h.Api.Sends);
+        Assert.AreEqual("sent-2", h.Api.Recalls.Last().MessageId);
+    }
+
+    private static CommandResponse Panel(params string[] payloads)
+    {
+        var panel = Response(("面板", "menu-" + payloads[0]));
+        panel.Qq.Messages[0].ButtonRows.Add(new ResponseButtonRow
+        {
+            Buttons = { payloads.Select(p => new ResponseButton { Text = "选项", Payload = p }) }
+        });
+        return panel;
+    }
+
+    [TestMethod]
     public async Task ExplicitNumberedModeUsesCompleteFallbackAndStillBindsMenu()
     {
         var h = new Harness();
@@ -798,14 +958,15 @@ public sealed class QQOfficialGatewayTests
         return message;
     }
 
-    private static QQBotEvent Interaction(string scene, int chatType, string id = "interaction-id", int type = 11, string app = "12345", string? messageId = null, string channel = "channel-id")
+    private static QQBotEvent Interaction(string scene, int chatType, string id = "interaction-id", int type = 11, string app = "12345", string? messageId = null, string channel = "channel-id",
+        string payload = "opaque:signed:payload", string member = "user-id", string group = "group-id")
         => QQBotEvent.Parse(JsonSerializer.Serialize(new
         {
             op = 0, t = "INTERACTION_CREATE", id = "INTERACTION_CREATE:" + id, d = new
             {
                 id, type, application_id = app, scene, chat_type = chatType,
-                user_openid = "user-id", group_openid = "group-id", group_member_openid = "user-id", guild_id = "guild-id", channel_id = channel,
-                data = new { type, resolved = new { button_data = "opaque:signed:payload", user_id = "user-id", message_id = messageId } }
+                user_openid = "user-id", group_openid = group, group_member_openid = member, guild_id = "guild-id", channel_id = channel,
+                data = new { type, resolved = new { button_data = payload, user_id = "user-id", message_id = messageId } }
             }
         }));
 
@@ -843,19 +1004,26 @@ public sealed class QQOfficialGatewayTests
         return response;
     }
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private sealed class Harness
     {
         public QQOfficialGatewayOptions Options { get; } = new() { AppId = "12345", BotInstanceId = "qq-official-test" };
         public FakeCore Core { get; } = new();
         public FakeApi Api { get; } = new();
         public QQOfficialBotIdentity Identity { get; } = new();
-        public QQOfficialReferenceCache References { get; } = new(TimeProvider.System);
+        public QQOfficialReferenceCache References { get; }
         public QQOfficialCommandGateway Gateway { get; }
         public QQOfficialMessageMapper Mapper { get; }
         public QQOfficialMessageSender Sender { get; }
         public QQOfficialUpdateHandler Handler { get; }
-        public Harness()
+        public Harness(TimeProvider? clock = null)
         {
+            References = new(clock ?? TimeProvider.System);
             Gateway = new(Core, Options, References);
             Mapper = new(Options, Identity);
             Sender = new(Api, Gateway, References, new QQOfficialReplyBudget(TimeProvider.System), Options, NullLogger<QQOfficialMessageSender>.Instance);
@@ -870,6 +1038,7 @@ public sealed class QQOfficialGatewayTests
         public List<CommandRequest> Commands { get; } = [];
         public List<QqMenuSelectionRequest> Selections { get; } = [];
         public List<BindQqMenuRequest> Bindings { get; } = [];
+        public bool BindSucceeds { get; set; } = true;
         public List<CallbackRequest> Callbacks { get; } = [];
         public CommandResponse CallbackResponse { get; set; } = new() { Qq = new QqResponse() };
         public Task? CallbackWait { get; set; }
@@ -898,7 +1067,7 @@ public sealed class QQOfficialGatewayTests
         public Task<CommandResponse> ExecuteMenuSelectionAsync(QqMenuSelectionRequest request, CancellationToken cancellationToken = default)
         { Selections.Add(request); SelectedAfterBinding = Bindings.Count > 0; return Task.FromResult(new CommandResponse { Qq = new QqResponse() }); }
         public Task<BindQqMenuResponse> BindMenuAsync(BindQqMenuRequest request, CancellationToken cancellationToken = default)
-        { Bindings.Add(request); return Task.FromResult(new BindQqMenuResponse { Bound = true }); }
+        { Bindings.Add(request); return Task.FromResult(new BindQqMenuResponse { Bound = BindSucceeds }); }
         public Task<UserProfileResponse> RecordUserProfileAsync(UserProfileRequest request, CancellationToken cancellationToken = default)
         { Profiles.Add(request); return Task.FromResult(new UserProfileResponse { Recorded = ProfileRecorded }); }
     }
@@ -913,6 +1082,9 @@ public sealed class QQOfficialGatewayTests
     {
         public List<(QQOfficialTargetKind Kind, string Target, QQBotMessageRequest Request)> Sends { get; } = [];
         public Exception? SendException { get; set; }
+        public int? FailSendNumber { get; set; }
+        public List<(QQOfficialTargetKind Kind, string Target, string MessageId, int Sends)> Recalls { get; } = [];
+        public Exception? RecallException { get; set; }
         public TimeSpan SendDelay { get; set; }
         public List<(string Id, int Code)> Acknowledgements { get; } = [];
         public Exception? AcknowledgementException { get; set; }
@@ -921,7 +1093,7 @@ public sealed class QQOfficialGatewayTests
             int number;
             lock (Sends) { Sends.Add((kind, id, request)); number = Sends.Count; }
             await Task.Delay(SendDelay);
-            if (SendException is { } error) throw error;
+            if (SendException is { } error && (FailSendNumber is null || FailSendNumber == number)) throw error;
             return new QQBotMessage { Id = "sent-" + number, ExtInfo = new() { RefIdx = "ref-" + number } };
         }
         public Task<QQBotUser> GetMeAsync(CancellationToken cancellationToken = default) => Task.FromResult(new QQBotUser { Id = "bot" });
@@ -930,8 +1102,15 @@ public sealed class QQOfficialGatewayTests
         public Task<QQBotMessage> SendGroupMessageAsync(string id, QQBotMessageRequest request, CancellationToken cancellationToken = default) => Send(QQOfficialTargetKind.Group, id, request);
         public Task<QQBotMessage> SendChannelMessageAsync(string id, QQBotMessageRequest request, CancellationToken cancellationToken = default) => Send(QQOfficialTargetKind.Channel, id, request);
         public Task<QQBotMessage> SendDirectMessageAsync(string id, QQBotMessageRequest request, CancellationToken cancellationToken = default) => Send(QQOfficialTargetKind.DirectMessage, id, request);
-        public Task DeleteC2CMessageAsync(string id, string messageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task DeleteGroupMessageAsync(string id, string messageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        private Task Recall(QQOfficialTargetKind kind, string id, string messageId)
+        {
+            lock (Recalls) Recalls.Add((kind, id, messageId, Sends.Count));
+            return RecallException is { } error ? Task.FromException(error) : Task.CompletedTask;
+        }
+        public Task DeleteC2CMessageAsync(string id, string messageId, CancellationToken cancellationToken = default)
+            => Recall(QQOfficialTargetKind.User, id, messageId);
+        public Task DeleteGroupMessageAsync(string id, string messageId, CancellationToken cancellationToken = default)
+            => Recall(QQOfficialTargetKind.Group, id, messageId);
         public Task DeleteChannelMessageAsync(string id, string messageId, bool hideTip = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DeleteDirectMessageAsync(string id, string messageId, bool hideTip = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<QQBotMediaUpload> UploadC2CMediaAsync(string id, QQBotMediaUploadRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

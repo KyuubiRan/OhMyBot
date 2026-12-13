@@ -14,6 +14,55 @@ public sealed class QQOfficialReferenceCache(TimeProvider timeProvider)
     private readonly Dictionary<(string Guild, string Channel), (QQOfficialAddress Target, DateTimeOffset Expires)> _directConversations = [];
     private const int Capacity = 10_000;
 
+    // 单聊、群聊的按钮事件可能没有 message_id。按 Core 生成的一次性按钮 payload
+    // 找回本进程确实发送过的面板，不能用最近一条消息或事件携带的任意 ID 撤回。
+    private sealed record Panel(string Chat, string User, string MessageId, string[] Buttons, DateTimeOffset Expires);
+    private readonly Queue<Panel> _panels = new();
+    private readonly Dictionary<(string Chat, string User, string Payload), Panel> _panelButtons = [];
+
+    internal void RememberPanel(string chatId, string userId, QQBotMessage sent, QQBotKeyboard keyboard)
+    {
+        if (keyboard.Content is null || string.IsNullOrWhiteSpace(sent.Id)) return;
+        var buttons = keyboard.Content.Rows.SelectMany(row => row.Buttons)
+            .Select(button => button.Action?.Data).OfType<string>().Where(data => data.Length > 0).Distinct().ToArray();
+        if (buttons.Length == 0) return;
+        lock (_lock)
+        {
+            var now = timeProvider.GetUtcNow();
+            var sentAt = sent.Timestamp is { } timestamp && timestamp < now ? timestamp : now;
+            var panel = new Panel(chatId, userId, sent.Id, buttons, sentAt.AddMinutes(2));
+            if (panel.Expires <= now) return;
+            while (_panels.TryPeek(out var first) && (first.Expires <= now || _panels.Count >= Capacity))
+                ForgetPanel(_panels.Dequeue());
+            _panels.Enqueue(panel);
+            foreach (var payload in buttons)
+                _panelButtons[(chatId, userId, payload)] = panel;
+        }
+    }
+
+    internal string? TakePanel(QQOfficialInboundInteraction click)
+    {
+        lock (_lock)
+        {
+            if (!_panelButtons.TryGetValue((click.ChatId, click.UserId, click.Payload), out var panel)
+                || (!string.IsNullOrEmpty(click.MessageId) && click.MessageId != panel.MessageId))
+                return null;
+            // 同一面板的多个按钮并发完成时，至多有一个调用者能取得撤回资格。
+            ForgetPanel(panel);
+            return panel.Expires > timeProvider.GetUtcNow() ? panel.MessageId : null;
+        }
+    }
+
+    private void ForgetPanel(Panel panel)
+    {
+        foreach (var payload in panel.Buttons)
+        {
+            var key = (panel.Chat, panel.User, payload);
+            if (_panelButtons.TryGetValue(key, out var current) && ReferenceEquals(current, panel))
+                _panelButtons.Remove(key);
+        }
+    }
+
     public static bool HasReference(QQBotIncomingMessage message)
         => !string.IsNullOrEmpty(message.MessageReference?.MessageId)
             || !string.IsNullOrEmpty(QQOfficialMessageScene.GetValue(message.MessageScene, "ref_msg_idx"))

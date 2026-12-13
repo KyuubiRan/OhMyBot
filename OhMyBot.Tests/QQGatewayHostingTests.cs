@@ -38,6 +38,7 @@ public sealed class QQGatewayHostingTests
         await using var provider = builder.Services.BuildServiceProvider();
         Assert.IsNull(provider.GetService<IOneBotClient>());
         Assert.IsNotNull(provider.GetService<QQOfficialUpdateHandler>());
+        Assert.IsFalse(provider.GetRequiredService<QQOfficialGatewayOptions>().RecallReplacedPanels);
         Assert.IsFalse(provider.GetServices<IHostedService>().Any(s => s is GatewayWorker));
     }
 
@@ -47,12 +48,14 @@ public sealed class QQGatewayHostingTests
         var builder = CreateBuilder(official: true);
         builder.Configuration["BotInstanceId"] = "legacy-qq";
         builder.Configuration["QQOfficial:RabbitMqEnabled"] = "true";
+        builder.Configuration["QQOfficial:RecallReplacedPanels"] = "true";
         builder.Configuration["RabbitMQ:NotificationQueue"] = "legacy-queue";
         builder.Configuration["RabbitMQ:NotificationRoutingKey"] = "notification.qq";
         builder.Services.AddQQGateway(builder.Configuration, QQGatewayMode.Both);
         await using var provider = builder.Services.BuildServiceProvider();
         Assert.AreEqual("legacy-qq", provider.GetRequiredService<IOptions<QQGatewayOptions>>().Value.BotInstanceId);
         Assert.AreEqual("qq-official-default", provider.GetRequiredService<QQOfficialGatewayOptions>().BotInstanceId);
+        Assert.IsTrue(provider.GetRequiredService<QQOfficialGatewayOptions>().RecallReplacedPanels);
         Assert.AreEqual("legacy-queue", provider.GetRequiredService<IOptions<RabbitMqOptions>>().Value.NotificationQueue);
         var official = provider.GetRequiredService<IOptionsMonitor<RabbitMqOptions>>().Get("QQOfficial");
         Assert.AreEqual(string.Empty, official.NotificationQueue);

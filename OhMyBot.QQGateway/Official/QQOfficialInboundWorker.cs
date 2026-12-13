@@ -46,6 +46,8 @@ public sealed class QQOfficialRouteRefreshService(
     {
         QQBotUser? self = null;
         int? previousCount = null;
+        logger.LogInformation("QQ official keyboard mode {Mode}, RecallReplacedPanels={RecallReplacedPanels}.",
+            options.KeyboardMode, options.RecallReplacedPanels);
         while (!stoppingToken.IsCancellationRequested)
         {
             var delay = options.RouteRefreshInterval;

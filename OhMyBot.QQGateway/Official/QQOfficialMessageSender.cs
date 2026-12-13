@@ -23,21 +23,20 @@ public sealed class QQOfficialMessageSender(
 
     public Task SendResponseAsync(QQOfficialInboundMessage incoming, CommandResponse response, CancellationToken cancellationToken = default)
         => SendPassiveAsync(incoming.Target, incoming.ChatId, incoming.UserId, incoming.ChatType,
-            incoming.Message.Id, null, incoming.Message.ChannelId, response.Qq?.Messages, cancellationToken);
+            incoming.Message.Id, null, incoming.Message.ChannelId, response, cancellationToken);
 
     public Task SendInteractionResponseAsync(QQOfficialInboundInteraction incoming, CommandResponse response, CancellationToken cancellationToken = default)
-    {
-        IEnumerable<QqMessage>? messages = response.Qq?.Messages;
-        if ((response.Qq is null || response.Qq.Messages.Count == 0) && !string.IsNullOrWhiteSpace(response.CallbackAnswerText))
-            messages = [new QqMessage { Text = response.CallbackAnswerText }];
-        // 发送接口要求最外层事件 id；PUT ACK 才使用 d.id。旧菜单消息不是本次用户源消息。
-        return SendPassiveAsync(incoming.Target, incoming.ChatId, incoming.UserId, incoming.ChatType,
-            null, incoming.EnvelopeEventId, incoming.Interaction.ChannelId, messages, cancellationToken);
-    }
+        => SendPassiveAsync(incoming.Target, incoming.ChatId, incoming.UserId, incoming.ChatType,
+            null, incoming, incoming.Interaction.ChannelId, response, cancellationToken);
 
     private async Task SendPassiveAsync(QQOfficialAddress target, string chatId, string userId, BotChatType chatType,
-        string? sourceMessageId, string? eventId, string? channelId, IEnumerable<QqMessage>? messages, CancellationToken cancellationToken)
+        string? sourceMessageId, QQOfficialInboundInteraction? interaction, string? channelId, CommandResponse response, CancellationToken cancellationToken)
     {
+        // 发送接口要求最外层事件 id；PUT ACK 才使用 d.id。旧菜单消息不是本次用户源消息。
+        var eventId = interaction?.EnvelopeEventId;
+        IEnumerable<QqMessage>? messages = response.Qq?.Messages;
+        if (interaction is not null && response.Qq?.Messages.Count is null or 0 && !string.IsNullOrWhiteSpace(response.CallbackAnswerText))
+            messages = [new QqMessage { Text = response.CallbackAnswerText }];
         if (messages is null) return;
         var limit = target.Kind switch { QQOfficialTargetKind.User => 4, QQOfficialTargetKind.Group => 5, _ => 20 };
         var plan = Prepare(target, messages);
@@ -53,6 +52,12 @@ public sealed class QQOfficialMessageSender(
                 return;
             }
         }
+        // 仅跟踪成功的原生交互面板。普通回复、通知、进度、附件和编号降级均不参与撤回。
+        var track = options.RecallReplacedPanels && response.Code == 0
+            && target.Kind is QQOfficialTargetKind.User or QQOfficialTargetKind.Group
+            && target.ToScopedId(options.AppId) == chatId
+            && plan.Any(item => item.Request.Keyboard is not null);
+        List<(QQBotMessage Sent, QQBotKeyboard Keyboard)>? panels = track ? [] : null;
         foreach (var item in plan)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -61,7 +66,37 @@ public sealed class QQOfficialMessageSender(
             item.Request.MessageSequence = sequence++;
             var sent = await SendAsync(target, item, cancellationToken);
             references.Remember(chatId, sent, target, channelId);
-            await BindAsync(chatId, userId, chatType, item, sent, cancellationToken);
+            var bound = await BindAsync(chatId, userId, chatType, item, sent, cancellationToken);
+            if (!bound || string.IsNullOrWhiteSpace(sent.Id)) panels = null;
+            if (item.Request.Keyboard is { } keyboard) panels?.Add((sent, keyboard));
+        }
+
+        // 所有分片均已发送并完成菜单绑定，才允许移除本次点击的旧面板。
+        if (panels is not { Count: > 0 }) return;
+        var previousId = interaction is { Interaction.Type: 11 } ? references.TakePanel(interaction) : null;
+        foreach (var (sent, keyboard) in panels)
+            references.RememberPanel(chatId, userId, sent, keyboard);
+        if (previousId is not null && panels.All(panel => panel.Sent.Id != previousId))
+            await RecallPanelAsync(target, previousId, cancellationToken);
+    }
+
+    private async Task RecallPanelAsync(QQOfficialAddress target, string messageId, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            if (target.Kind == QQOfficialTargetKind.User)
+                await client.DeleteC2CMessageAsync(target.Id, messageId, timeout.Token);
+            else if (target.Kind == QQOfficialTargetKind.Group)
+                await client.DeleteGroupMessageAsync(target.Id, messageId, timeout.Token);
+            logger.LogDebug("QQ official replaced panel recalled.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception error)
+        {
+            // 新面板已经可用。撤回失败不能触发重发或额外的聊天提示。
+            QQOfficialErrorLogging.Warning(logger, "panel recall", error);
         }
     }
 
@@ -145,11 +180,13 @@ public sealed class QQOfficialMessageSender(
         }
     }
 
-    private async Task BindAsync(string chatId, string userId, BotChatType chatType, Planned item, QQBotMessage sent, CancellationToken cancellationToken)
+    private async Task<bool> BindAsync(string chatId, string userId, BotChatType chatType, Planned item, QQBotMessage sent, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(item.MenuToken) || string.IsNullOrEmpty(sent.Id)) return;
+        if (string.IsNullOrEmpty(item.MenuToken)) return true;
+        if (string.IsNullOrWhiteSpace(sent.Id)) return false;
         var bound = await gateway.BindMenuAsync(chatId, sent.Id, userId, chatType, item.MenuToken, cancellationToken);
         if (!bound.Bound) logger.LogWarning("QQ official menu binding was not accepted by Core.");
+        return bound.Bound;
     }
 
     private async Task<QQBotMessage> SendAsync(QQOfficialAddress target, Planned item, CancellationToken cancellationToken)

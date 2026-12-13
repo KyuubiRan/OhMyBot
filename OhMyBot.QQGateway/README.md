@@ -22,7 +22,8 @@
     "AppSecretFile": "~/.keys/qq_bot_secret.txt",
     "BotInstanceId": "qq-official-default",
     "WebSocketEnabled": true,
-    "KeyboardMode": "Native"
+    "KeyboardMode": "Native",
+    "RecallReplacedPanels": true
   }
 }
 ```
@@ -55,6 +56,12 @@ dotnet run --project OhMyBot.QQGateway/OhMyBot.QQGateway.csproj -- --QQ:Mode Off
 | NapCat 人类 QQ 账号的好友/入群审批 | 官方 Bot 没有等价的人类 QQ 账号审批接口，继续由 OneBot 模式提供 |
 
 官方模式的按钮切页发送新的面板，后续交互仍由 Core 校验。主动消息权限、被动回复有效期及数量以平台返回为准，不借用旧消息 ID 伪装主动通知。
+
+### 自动撤回旧面板
+
+`QQOfficial:RecallReplacedPanels` 默认为 `false`。如上例设为 `true` 并重启 QQGateway 后，在单聊或群聊点击原生按钮时，网关会在新面板发送成功且菜单绑定完成后，尝试撤回这次点击的旧面板。改回 `false` 并重启即可保留所有面板。
+
+网关只根据本进程发送过的按钮、会话和操作者定位原消息。旧面板已满两分钟、网关重启后无法匹配、只返回文字结果或新面板发送失败时，保留原消息。撤回失败不重发新面板。通知、进度、普通消息、编号菜单和频道不参与自动撤回。详见[单聊撤回](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages_message_id.delete.html)和[群聊撤回](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages_message_id.delete.html)。
 
 本地图片/文件结果在 QQ 单聊和群聊中使用媒体上传；ICO、TIFF、AVIF 等非平台原生图片类型按文件发送。文字子频道仅发送接口明确支持的图片，频道私信没有已确认的本地附件上传接口，会明确提示改用 QQ 单聊或群聊。进度提示按原命令的消息/事件被动回复，节流并为最终结果保留回复额度。
 

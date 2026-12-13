@@ -30,6 +30,7 @@ public sealed class QQOfficialGatewayOptions
     public int WebSocketShardId { get; set; }
     public int WebSocketShardCount { get; set; } = 1;
     public QQOfficialKeyboardMode KeyboardMode { get; set; } = QQOfficialKeyboardMode.Native;
+    public bool RecallReplacedPanels { get; set; }
     public TimeSpan ProfileRecordDedupTtl { get; set; } = TimeSpan.FromMinutes(30);
 
     public void LoadCredentialFiles()
