@@ -266,7 +266,7 @@ public class V2CoreTests
         var subscription = await dbContext.NotificationSubscriptions.SingleAsync();
         Assert.AreEqual(NotificationTypes.KuroAutoSign, subscription.NotificationType);
         Assert.AreEqual(42, subscription.TargetId);
-        Assert.AreEqual((int)NotificationPlatformFlags.All, subscription.EnabledPlatforms);
+        Assert.AreEqual((int)(NotificationPlatformFlags.Telegram | NotificationPlatformFlags.QQ), subscription.EnabledPlatforms);
         Assert.AreEqual("qq-bot", subscription.QqBotInstanceId);
         Assert.AreEqual("qq-chat", subscription.QqChatId);
         Assert.AreEqual("tg-bot", subscription.TelegramBotInstanceId);
@@ -470,6 +470,172 @@ public class V2CoreTests
 
         Assert.IsFalse(telegramRoutes.Any(route => route.Command == "qqonly"));
         Assert.IsTrue(qqRoutes.Any(route => route.Command == "qqonly"));
+    }
+
+    [TestMethod]
+    public async Task OfficialQQRoutingAndIdentityAreSeparateFromOneBot()
+    {
+        await using var dbContext = CreateDbContext();
+        var registry = CreateBuiltInCommandRegistry(extraNodes:
+        [
+            CommandOnly("official", "Official QQ only.", "/official", UserPrivilege.User,
+                platforms: SupportedPlatforms.QQOfficial)
+        ]);
+        var service = CreateCommandService(dbContext, new FakeLinkTokenStore(), registry);
+        var uid = "qqbot:100:user:openid";
+        var official = await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, uid, "official"));
+        Assert.AreEqual(0, official.Code);
+        Assert.AreEqual(CommandResponse.PlatformResponseOneofCase.Qq, official.PlatformResponseCase);
+        Assert.AreEqual("ok", official.Qq.Messages.Single().Text);
+
+        var legacy = await service.ExecuteAsync(CreateRequest(BotPlatform.Qq, uid, "official"));
+        Assert.AreEqual("UnsupportedPlatform", legacy.ErrorCode);
+        await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, "qqbot:200:user:openid", "official"));
+        Assert.AreEqual(3, await dbContext.CoreUsers.CountAsync());
+        Assert.AreEqual(3, await dbContext.PlatformUserProfiles.Select(p => p.CoreUserId).Distinct().CountAsync());
+
+        var routes = await service.GetRoutesAsync(new GetRoutesRequest { Platform = BotPlatform.QqOfficial });
+        Assert.IsTrue(routes.Routes.Any(r => r.Command == "official"));
+        var legacyRoutes = await service.GetRoutesAsync(new GetRoutesRequest { Platform = BotPlatform.Qq });
+        Assert.IsFalse(legacyRoutes.Routes.Any(r => r.Command == "official"));
+    }
+
+    [TestMethod]
+    [DataRow("qqofficial")]
+    [DataRow("qq-official")]
+    [DataRow("qqbot")]
+    public async Task OfficialQQAdminAliasesUseOfficialIdentity(string platform)
+    {
+        await using var dbContext = CreateDbContext();
+        var cache = new FakeIdentityCache();
+        var executor = CreateAdminCommandExecutor(dbContext, cache);
+        var result = await executor.ExecuteAsync($"user -p {platform} -uid qqbot:100:user:openid -sp owner");
+        Assert.IsTrue(result.Success);
+        var identity = await dbContext.PlatformUserProfiles.SingleAsync();
+        Assert.AreEqual(BotPlatform.QqOfficial, identity.Platform);
+        Assert.AreEqual("qqbot:100:user:openid", identity.Uid);
+        Assert.AreEqual(UserPrivilege.Owner, (await cache.GetAsync(identity.Platform, identity.Uid))!.Privilege);
+        Assert.Contains("platform=qqofficial", result.Message);
+    }
+
+    [TestMethod]
+    public async Task OfficialQQNeedsExplicitLinkBeforeInheritingLegacyAccountAndPrivilege()
+    {
+        await using var db = CreateDbContext();
+        var tokens = new FakeLinkTokenStore();
+        var cache = new FakeIdentityCache();
+        var service = CreateCommandService(db, tokens, identityCache: cache);
+        const string official = "qqbot:100:user:123456";
+        var admin = CreateAdminCommandExecutor(db, cache);
+        Assert.IsTrue((await admin.ExecuteAsync("user -p qq -uid 123456 -sp owner")).Success);
+        var original = await cache.GetAsync(BotPlatform.Qq, "123456");
+
+        await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, official, "ping"));
+        var before = await cache.GetAsync(BotPlatform.QqOfficial, official);
+        Assert.AreNotEqual(original!.CoreUserId, before!.CoreUserId);
+        Assert.AreEqual(UserPrivilege.User, before.Privilege);
+
+        await service.ExecuteAsync(CreateRequest(BotPlatform.Qq, "123456", "link"));
+        var token = tokens.LastToken!;
+        var linked = await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, official, "link", token));
+        Assert.AreEqual(0, linked.Code);
+        Assert.AreEqual(original, await cache.GetAsync(BotPlatform.QqOfficial, official));
+        Assert.AreEqual(original, await cache.GetAsync(BotPlatform.Qq, "123456"));
+        Assert.IsFalse(tokens.Tokens.ContainsKey(token));
+        Assert.AreEqual(1, await db.CoreUsers.CountAsync());
+    }
+
+    [TestMethod]
+    [DataRow("123456")]
+    [DataRow("qqbot:100:group:123456")]
+    [DataRow("qqbot:abc:user:123456")]
+    [DataRow("qqbot:100:user:")]
+    public async Task OfficialQQRejectsUnscopedAndNonUserProfiles(string uid)
+    {
+        await using var db = CreateDbContext();
+        var cache = new FakeIdentityCache();
+        var admin = CreateAdminCommandExecutor(db, cache);
+        Assert.IsFalse((await admin.ExecuteAsync($"user -p qqofficial -uid {uid} -sp owner")).Success);
+        var service = CreateCommandService(db, new FakeLinkTokenStore(), identityCache: cache);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, uid, "ping")));
+        var result = await new SetPrivilegeService(db, cache, TimeProvider.System).SetAsync(
+            1, UserPrivilege.Owner, BotPlatform.QqOfficial, uid, UserPrivilege.Admin, default);
+        Assert.IsTrue(result.IsNotFound);
+        Assert.AreEqual(0, await db.PlatformUserProfiles.CountAsync());
+        Assert.AreEqual(0, await db.CoreUsers.CountAsync());
+    }
+
+    [TestMethod]
+    public async Task OfficialQQAdminCanOnlySelectExistingUsersInTheSameApp()
+    {
+        await using var db = CreateDbContext();
+        var cache = new FakeIdentityCache();
+        var callbacks = new CallbackActionStore(new FakeDistributedCache(), Options.Create(new CallbackActionOptions()));
+        var tokens = new FakeLinkTokenStore();
+        var service = CreateCommandService(db, tokens, CreateBuiltInCommandRegistry(db, tokens, cache, callbacks), identityCache: cache);
+        const string owner = "qqbot:100:user:owner";
+        var admin = CreateAdminCommandExecutor(db, cache);
+        Assert.IsTrue((await admin.ExecuteAsync($"user -p qqofficial -uid {owner} -sp owner")).Success);
+        await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, "qqbot:200:user:target", "ping"));
+        foreach (var uid in new[] { "123456", "qqbot:200:user:target", "qqbot:100:user:missing" })
+        {
+            var result = await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, owner, "setpriv", uid));
+            Assert.AreEqual("UserNotFound", result.ErrorCode);
+        }
+
+        const string target = "qqbot:100:user:target";
+        await new PlatformUserProfileService(db, new FakeUserProfileCache(), TimeProvider.System)
+            .RecordAsync(new UserProfileRequest { Platform = BotPlatform.QqOfficial, Uid = target, Nickname = "成员" });
+        var converter = new QqMenuConverter(new QqMenuStore(new FakeDistributedCache(), Options.Create(new QqMenuOptions())));
+        var panel = await converter.ToOfficialQqAsync(
+            await service.ExecuteAsync(CreateRequest(BotPlatform.QqOfficial, owner, "setpriv", target)), BotChatType.Private);
+        Assert.AreEqual(0, panel.Code);
+        Assert.Contains(target, panel.Qq.Messages.Single().Text);
+        var button = panel.Qq.Messages.Single().ButtonRows.SelectMany(row => row.Buttons).Single(b => b.Text == "admin");
+        var provider = CreateCallbackServiceProvider(db, cache, callbacks);
+        var callback = new CallbackExecutionService(provider.GetRequiredService<CoreIdentityService>(),
+            callbacks, provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+        var applied = await callback.ExecuteAsync(new CallbackRequest
+        {
+            Platform = BotPlatform.QqOfficial, ChatId = "chat", UserId = owner, MessageId = "panel", Payload = button.Payload
+        });
+        Assert.AreEqual(0, applied.Code);
+        Assert.AreEqual(UserPrivilege.Admin, (await cache.GetAsync(BotPlatform.QqOfficial, target))!.Privilege);
+        Assert.AreEqual(UserPrivilege.User, (await cache.GetAsync(BotPlatform.QqOfficial, "qqbot:200:user:target"))!.Privilege);
+        Assert.AreEqual(3, await db.PlatformUserProfiles.CountAsync());
+    }
+
+    [TestMethod]
+    public async Task OfficialQQNotificationEndpointDoesNotOverwriteLegacyQQ()
+    {
+        await using var dbContext = CreateDbContext();
+        var owner = new CoreUser { Privilege = UserPrivilege.Owner };
+        dbContext.CoreUsers.Add(owner);
+        await dbContext.SaveChangesAsync();
+        var service = new NotificationSubscriptionService(dbContext, TimeProvider.System);
+        await service.EnableAsync(owner.Id, BotPlatform.Qq, "qq-default", "12345", "test", 1);
+        await service.EnableAsync(owner.Id, BotPlatform.QqOfficial, "qq-official-default", "qqbot:100:user:openid", "test", 1);
+        var saved = await dbContext.NotificationSubscriptions.SingleAsync();
+        Assert.AreEqual("12345", saved.QqChatId);
+        Assert.AreEqual("qq-default", saved.QqBotInstanceId);
+        Assert.AreEqual("qqbot:100:user:openid", saved.QqOfficialChatId);
+        Assert.AreEqual("qq-official-default", saved.QqOfficialBotInstanceId);
+        var deliveries = await service.ListEnabledDeliveriesByTargetAsync("test", 1);
+        Assert.AreEqual(2, deliveries.Count);
+        Assert.AreEqual("12345", deliveries.Single(d => d.Platform == BotPlatform.Qq).ChatId);
+        Assert.AreEqual("qqbot:100:user:openid", deliveries.Single(d => d.Platform == BotPlatform.QqOfficial).ChatId);
+        var officialOnly = new NotificationSubscriptionService(dbContext, TimeProvider.System,
+            Options.Create(new NotificationOptions
+            {
+                DeliveryPlatforms = NotificationPlatformFlags.Telegram | NotificationPlatformFlags.QQOfficial
+            }));
+        var active = await officialOnly.ListEnabledDeliveriesByTargetAsync("test", 1);
+        Assert.AreEqual(BotPlatform.QqOfficial, active.Single().Platform);
+        Assert.AreEqual("12345", saved.QqChatId);
+        await service.ToggleAsync(owner.Id, BotPlatform.QqOfficial, "qq-official-default", "qqbot:100:user:openid", "test", 1);
+        deliveries = await service.ListEnabledDeliveriesByTargetAsync("test", 1);
+        Assert.AreEqual(BotPlatform.Qq, deliveries.Single().Platform);
     }
 
     [TestMethod]
@@ -2198,7 +2364,7 @@ public class V2CoreTests
         Assert.Contains("Options '-p' and '-uid' must be specified together.", missingUid.Message);
         Assert.Contains("usage: user", missingUid.Message);
         Assert.IsFalse(invalidPlatform.Success);
-        Assert.Contains("Invalid platform. Supported values: telegram, qq.", invalidPlatform.Message);
+        Assert.Contains("Invalid platform. Supported values: telegram, qq, qqofficial.", invalidPlatform.Message);
         Assert.IsFalse(invalidPrivilege.Success);
         Assert.Contains("Invalid privilege. Supported values: user, verified-user, admin, owner.", invalidPrivilege.Message);
         Assert.IsFalse(mutuallyExclusive.Success);

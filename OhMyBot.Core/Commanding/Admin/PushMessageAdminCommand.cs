@@ -7,11 +7,11 @@ public sealed class PushMessageAdminCommand(INotificationPublisher publisher) : 
 {
     private static readonly AdminCommandDefinition CommandDefinition = new(
         "pushmsg",
-        "pushmsg -p <telegram|qq> -uid <uid> -m <message>",
+        "pushmsg -p <telegram|qq|qqofficial> -uid <uid> -m <message>",
         "Push a private message through a platform gateway.",
         [],
         [
-            new AdminCommandOptionDefinition("-p, --platform", "target platform: telegram, qq"),
+            new AdminCommandOptionDefinition("-p, --platform", "target platform: telegram, qq, qqofficial"),
             new AdminCommandOptionDefinition("-uid, --uid", "target platform user id"),
             new AdminCommandOptionDefinition("-m, --message", "message text")
         ],
@@ -45,7 +45,7 @@ public sealed class PushMessageAdminCommand(INotificationPublisher publisher) : 
 
         if (!parsed.Options.TryGetValue("platform", out var platformValue) || !TryParsePlatform(platformValue, out var platform))
         {
-            return UsageError("Invalid platform. Supported values: telegram, qq.");
+            return UsageError("Invalid platform. Supported values: telegram, qq, qqofficial.");
         }
 
         if (!parsed.Options.TryGetValue("uid", out var uid) || string.IsNullOrWhiteSpace(uid))
@@ -78,6 +78,7 @@ public sealed class PushMessageAdminCommand(INotificationPublisher publisher) : 
         {
             "telegram" or "tg" => BotPlatform.Telegram,
             "qq" => BotPlatform.Qq,
+            "qqofficial" or "qq-official" or "qqbot" => BotPlatform.QqOfficial,
             _ => BotPlatform.Unspecified
         };
 
@@ -90,6 +91,7 @@ public sealed class PushMessageAdminCommand(INotificationPublisher publisher) : 
         {
             BotPlatform.Telegram => "telegram",
             BotPlatform.Qq => "qq",
+            BotPlatform.QqOfficial => "qqofficial",
             _ => "unspecified"
         };
     }
@@ -100,6 +102,7 @@ public sealed class PushMessageAdminCommand(INotificationPublisher publisher) : 
         {
             BotPlatform.Telegram => "telegram-default",
             BotPlatform.Qq => "qq-default",
+            BotPlatform.QqOfficial => "qq-official-default",
             _ => "default"
         };
     }

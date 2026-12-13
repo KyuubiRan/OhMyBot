@@ -1,6 +1,7 @@
 namespace OhMyBot.Core.Infrastructure.Messaging;
 
 using OhMyBot.Contracts.Grpc;
+using OhMyBot.Contracts.Events;
 
 public interface INotificationPublisher
 {
@@ -21,4 +22,18 @@ public interface INotificationPublisher
         string chatId,
         IReadOnlyList<string> messages,
         CancellationToken cancellationToken = default);
+
+    /// <summary>发布逐条保留行列的交互通知。旧实现默认发送其已有的文本/编号菜单。</summary>
+    Task PublishInteractiveAsync(
+        BotPlatform platform,
+        string botInstanceId,
+        string chatId,
+        IReadOnlyList<string> messages,
+        IReadOnlyList<BotNotificationKeyboard?>? keyboards,
+        IReadOnlyList<string>? menuTokens = null,
+        IReadOnlyList<string>? fallbackMessages = null,
+        CancellationToken cancellationToken = default)
+        => PublishAsync(platform, botInstanceId, chatId,
+            (platform is BotPlatform.Qq or BotPlatform.QqOfficial) && fallbackMessages is not null ? fallbackMessages : messages,
+            menuTokens, cancellationToken);
 }

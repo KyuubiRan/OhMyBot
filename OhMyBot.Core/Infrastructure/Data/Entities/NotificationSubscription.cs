@@ -24,6 +24,10 @@ public class NotificationSubscription
 
     public string? QqChatId { get; set; }
 
+    public string? QqOfficialBotInstanceId { get; set; }
+
+    public string? QqOfficialChatId { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;

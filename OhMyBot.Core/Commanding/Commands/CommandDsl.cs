@@ -31,6 +31,7 @@ public static class CommandDsl
         {
             BotPlatform.Telegram => SupportedPlatforms.Telegram,
             BotPlatform.Qq => SupportedPlatforms.QQ,
+            BotPlatform.QqOfficial => SupportedPlatforms.QQOfficial,
             _ => SupportedPlatforms.None
         };
     }

@@ -18,6 +18,7 @@
   <Project Path="OhMyBot.Plugin.Abstractions/OhMyBot.Plugin.Abstractions.csproj" />
   <Project Path="OhMyBot.Plugin.Commanding/OhMyBot.Plugin.Commanding.csproj" />
   <Project Path="OhMyBot.QQGateway/OhMyBot.QQGateway.csproj" />
+  <Project Path="OhMyBot.QQBot/OhMyBot.QQBot.csproj" />
   <Project Path="OhMyBot.TelegramGateway/OhMyBot.TelegramGateway.csproj" />
   <Project Path="OhMyBot.Tests/OhMyBot.Tests.csproj" />
 </Solution>

@@ -1,57 +1,32 @@
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using OhMyBot.Contracts;
-using OhMyBot.Contracts.Messaging;
 using OhMyBot.Logging;
-using OhMyBot.OneBotV11;
-using OhMyBot.OneBotV11.Transport;
 using OhMyBot.QQGateway;
+using OhMyBot.QQOfficialGateway;
 
 var builder = Host.CreateApplicationBuilder(args);
-
-builder.Logging.AddOhMyBotFileLogging(builder.Configuration);
-
-// 同机部署时 Core 启动会把令牌写进运行时目录，这里没显式配就自动取，省掉手抄。
-var coreAccessToken = GrpcSharedToken.Resolve(builder.Configuration["Core:AccessToken"]);
-if (string.IsNullOrWhiteSpace(coreAccessToken))
+var mode = QQGatewayModes.Parse(builder.Configuration["QQ:Mode"]);
+if (!mode.UsesOfficial())
 {
-    throw new InvalidOperationException(
-        $"Core:AccessToken 未配置，且未能从 {GrpcSharedToken.ResolvePath()} 读到 Core 自动生成的令牌。" +
-        "同机部署请先启动 Core；跨机部署请在 appsettings.json 里显式配置。");
+    // 兼容原 OneBot 进程：不配置官方凭据，不创建 HTTP 监听。
+    builder.Logging.AddOhMyBotFileLogging(builder.Configuration);
+    builder.Services.AddQQGateway(builder.Configuration, mode);
+    await builder.Build().RunAsync();
 }
-
-builder.Services.Configure<QQGatewayOptions>(options =>
+else
 {
-    options.BotInstanceId = builder.Configuration["BotInstanceId"] ?? options.BotInstanceId;
-    options.CoreGrpcAddress = builder.Configuration["Core:GrpcAddress"] ?? options.CoreGrpcAddress;
-    options.CoreAccessToken = coreAccessToken;
-    options.CommandPrefixes = builder.Configuration.GetSection("QQ:CommandPrefixes").Get<string[]>()
-        ?? builder.Configuration.GetSection("CommandPrefixes").Get<string[]>()
-        ?? options.CommandPrefixes;
-});
-builder.Services.AddOptions<RabbitMqOptions>().BindConfiguration("RabbitMQ");
-builder.Services.AddSingleton<ICommandRouterClient>(_ =>
-{
-    var coreAddress = builder.Configuration["Core:GrpcAddress"] ?? "http://localhost:5100";
-    return CommandRouterClientFactory.Create(coreAddress, coreAccessToken);
-});
-builder.Services.AddSingleton<IOneBotClient>(_ =>
-{
-    var endpoint = builder.Configuration["OneBot:Endpoint"] ?? "ws://localhost:3001";
-    var accessToken = builder.Configuration["OneBot:AccessToken"];
-    var uri = new Uri(endpoint);
-    return uri.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-        ? OneBotClient.CreateHttpClient(new OneBotHttpOptions { BaseUri = uri, AccessToken = accessToken })
-        : OneBotClient.CreateWebsocketClient(new OneBotWebSocketOptions { Uri = uri, AccessToken = accessToken });
-});
-builder.Services.AddSingleton<QQCommandGateway>();
-builder.Services.AddSingleton<QQResponseRenderer>();
-builder.Services.AddSingleton<QQUpdateHandler>();
-builder.Services.AddSingleton<QQRequestEventHandler>();
-builder.Services.AddHostedService<GatewayWorker>();
-builder.Services.AddHostedService<RouteRefreshConsumerService>();
-builder.Services.AddHostedService<QQNotificationConsumerService>();
-builder.Services.AddHostedService<QQRequestDecisionConsumerService>();
-
-await builder.Build().RunAsync();
+    var webBuilder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        Args = args, EnvironmentName = builder.Environment.EnvironmentName,
+        ContentRootPath = builder.Environment.ContentRootPath
+    });
+    ((IDisposable)builder.Configuration).Dispose();
+    if (string.IsNullOrWhiteSpace(webBuilder.Configuration[WebHostDefaults.ServerUrlsKey]))
+        webBuilder.WebHost.UseUrls("http://127.0.0.1:5210");
+    webBuilder.Logging.AddOhMyBotFileLogging(webBuilder.Configuration);
+    webBuilder.Services.AddQQGateway(webBuilder.Configuration, mode);
+    // HTTP body 在端点有界读取；Kestrel 同样限制请求，超大请求在读取前拒绝。
+    var maxBody = webBuilder.Configuration.GetValue<long?>("QQOfficial:MaxWebhookBodyBytes") ?? 1_048_576;
+    webBuilder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = maxBody);
+    await using var app = webBuilder.Build();
+    app.MapOfficialQQ();
+    await app.RunAsync();
+}

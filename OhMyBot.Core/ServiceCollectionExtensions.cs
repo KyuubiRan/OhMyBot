@@ -31,6 +31,7 @@ public static class ServiceCollectionExtensions
         services.AddOptions<IdentityCacheOptions>().BindConfiguration("IdentityCache");
         services.AddOptions<UserProfileCacheOptions>().BindConfiguration("UserProfileCache");
         services.AddOptions<RouteOptions>().BindConfiguration("Routes");
+        services.AddOptions<NotificationOptions>().BindConfiguration("Notifications");
         services.AddOptions<RabbitMqOptions>().BindConfiguration("RabbitMQ");
         services.AddOptions<EncryptionOptions>().BindConfiguration("Encryption");
         services.AddOptions<CallbackActionOptions>().BindConfiguration("CallbackActions");

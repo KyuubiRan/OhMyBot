@@ -41,8 +41,11 @@ public sealed class QqMenuStore(
         string senderId,
         BotChatType chatType,
         string token,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        BotPlatform platform = BotPlatform.Qq,
+        string? botInstanceId = null)
     {
+        if (!SupportsScope(platform, botInstanceId)) return false;
         var entry = await GetAsync(TokenKey(token), cancellationToken);
         if (entry is null)
         {
@@ -50,10 +53,10 @@ public sealed class QqMenuStore(
         }
 
         // 绑定后的键沿用建菜单时定的 TTL，否则长效审批菜单会在默认 5 分钟后失效。
-        await SetAsync(MessageKey(chatId, messageId), entry, cancellationToken);
+        await SetAsync(MessageKey(chatId, messageId, platform, botInstanceId), entry, cancellationToken);
         if (chatType == BotChatType.Private && !string.IsNullOrEmpty(senderId))
         {
-            await SetAsync(LatestKey(chatId, senderId), entry with { Payloads = [messageId] }, cancellationToken);
+            await SetAsync(LatestKey(chatId, senderId, platform, botInstanceId), entry with { Payloads = [messageId] }, cancellationToken);
         }
 
         await cache.RemoveAsync(TokenKey(token), cancellationToken);
@@ -70,9 +73,11 @@ public sealed class QqMenuStore(
         string senderId,
         BotChatType chatType,
         int index,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        BotPlatform platform = BotPlatform.Qq,
+        string? botInstanceId = null)
     {
-        if (index < 0)
+        if (index < 0 || !SupportsScope(platform, botInstanceId))
         {
             return null;
         }
@@ -85,7 +90,7 @@ public sealed class QqMenuStore(
                 return null;
             }
 
-            var pointer = await GetAsync(LatestKey(chatId, senderId), cancellationToken);
+            var pointer = await GetAsync(LatestKey(chatId, senderId, platform, botInstanceId), cancellationToken);
             messageId = pointer?.Payloads.FirstOrDefault();
             if (string.IsNullOrEmpty(messageId))
             {
@@ -93,7 +98,7 @@ public sealed class QqMenuStore(
             }
         }
 
-        var entry = await GetAsync(MessageKey(chatId, messageId), cancellationToken);
+        var entry = await GetAsync(MessageKey(chatId, messageId, platform, botInstanceId), cancellationToken);
         return entry is not null && index < entry.Payloads.Count ? entry.Payloads[index] : null;
     }
 
@@ -129,9 +134,21 @@ public sealed class QqMenuStore(
 
     private string TokenKey(string token) => $"{_options.CacheKeyPrefix}token:{token}";
 
-    private string MessageKey(string chatId, string messageId) => $"{_options.CacheKeyPrefix}msg:{chatId}:{messageId}";
+    private string MessageKey(string chatId, string messageId, BotPlatform platform, string? botInstanceId)
+        => platform == BotPlatform.Qq
+            ? $"{_options.CacheKeyPrefix}msg:{chatId}:{messageId}"
+            : $"{OfficialPrefix(botInstanceId)}msg:{Uri.EscapeDataString(chatId)}:{Uri.EscapeDataString(messageId)}";
 
-    private string LatestKey(string chatId, string senderId) => $"{_options.CacheKeyPrefix}latest:{chatId}:{senderId}";
+    private string LatestKey(string chatId, string senderId, BotPlatform platform, string? botInstanceId)
+        => platform == BotPlatform.Qq
+            ? $"{_options.CacheKeyPrefix}latest:{chatId}:{senderId}"
+            : $"{OfficialPrefix(botInstanceId)}latest:{Uri.EscapeDataString(chatId)}:{Uri.EscapeDataString(senderId)}";
+
+    private string OfficialPrefix(string? botInstanceId)
+        => $"{_options.CacheKeyPrefix}official:{Uri.EscapeDataString(botInstanceId!)}:";
+
+    private static bool SupportsScope(BotPlatform platform, string? botInstanceId)
+        => platform == BotPlatform.Qq || platform == BotPlatform.QqOfficial && !string.IsNullOrWhiteSpace(botInstanceId);
 
     private static string GenerateToken()
     {

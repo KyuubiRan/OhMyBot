@@ -6,7 +6,8 @@ namespace OhMyBot.Core.Commanding.Commands;
 internal sealed class CommandProgressReporter(
     CommandRequest request,
     ICommandProgressPublisher publisher,
-    string? editMessageId = null) : ICommandProgressReporter
+    string? editMessageId = null,
+    string? sourceEventId = null) : ICommandProgressReporter
 {
     private readonly string _messageKey = "command-progress:" + Guid.NewGuid().ToString("N");
     private int _hasReported;
@@ -16,13 +17,15 @@ internal sealed class CommandProgressReporter(
     public async Task ReportAsync(string message, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
-        await publisher.PublishProgressAsync(
+        await publisher.PublishProgressWithSourceAsync(
             request.Platform,
             request.BotInstanceId,
             request.ChatId,
             message,
             _messageKey,
             editMessageId,
+            string.IsNullOrEmpty(sourceEventId) ? request.MessageId : null,
+            sourceEventId,
             cancellationToken);
         Interlocked.Exchange(ref _hasReported, 1);
     }

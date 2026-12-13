@@ -15,10 +15,10 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Grpc.AspNetCore" Version="2.80.0" />
-        <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.10" />
-        <PackageReference Include="NuGet.Versioning" Version="6.14.0" />
-        <PackageReference Include="System.Reflection.MetadataLoadContext" Version="10.0.0" />
+        <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.16" />
+        <PackageReference Include="NuGet.Versioning" Version="8.0.1" />
+        <PackageReference Include="System.Reflection.MetadataLoadContext" Version="10.0.16" />
     </ItemGroup>
 
     <ItemGroup>

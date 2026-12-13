@@ -27,9 +27,7 @@ public sealed class CommandRouterGrpcService(
     public override async Task<CommandResponse> ExecuteCommand(CommandRequest request, ServerCallContext context)
     {
         var response = await commandExecutionService.ExecuteAsync(request, context.CancellationToken);
-        return request.Platform == BotPlatform.Qq
-            ? await qqMenuConverter.ToQqAsync(response, request.ChatType, context.CancellationToken)
-            : response;
+        return await RenderAsync(response, request.Platform, request.ChatType, context.CancellationToken);
     }
 
     public override Task<GetRoutesResponse> GetRoutes(GetRoutesRequest request, ServerCallContext context)
@@ -37,9 +35,10 @@ public sealed class CommandRouterGrpcService(
         return commandExecutionService.GetRoutesAsync(request, context.CancellationToken);
     }
 
-    public override Task<CommandResponse> ExecuteCallback(CallbackRequest request, ServerCallContext context)
+    public override async Task<CommandResponse> ExecuteCallback(CallbackRequest request, ServerCallContext context)
     {
-        return callbackExecutionService.ExecuteAsync(request, context.CancellationToken);
+        var response = await callbackExecutionService.ExecuteAsync(request, context.CancellationToken);
+        return await RenderAsync(response, request.Platform, request.ChatType, context.CancellationToken);
     }
 
     public override async Task<BindQqMenuResponse> BindQqMenu(BindQqMenuRequest request, ServerCallContext context)
@@ -50,12 +49,16 @@ public sealed class CommandRouterGrpcService(
             request.SenderId,
             request.ChatType,
             request.MenuToken,
-            context.CancellationToken);
+            context.CancellationToken,
+            platform: request.Platform == BotPlatform.Unspecified ? BotPlatform.Qq : request.Platform,
+            botInstanceId: request.BotInstanceId);
         return new BindQqMenuResponse { Bound = bound };
     }
 
     public override async Task<CommandResponse> ExecuteQqMenuSelection(QqMenuSelectionRequest request, ServerCallContext context)
     {
+        var platform = request.Platform == BotPlatform.Unspecified ? BotPlatform.Qq : request.Platform;
+        if (platform is not (BotPlatform.Qq or BotPlatform.QqOfficial)) return SilentQq();
         // 解析序号（1-based）。非数字/越界 → 静默，避免误触发或刷屏。
         if (!int.TryParse(request.Selection.Trim(), out var choice) || choice < 1)
         {
@@ -69,7 +72,9 @@ public sealed class CommandRouterGrpcService(
             request.UserId,
             request.ChatType,
             choice - 1,
-            context.CancellationToken);
+            context.CancellationToken,
+            platform: platform,
+            botInstanceId: request.BotInstanceId);
         if (payload is null)
         {
             // 菜单已过期 / 选项越界 / 非菜单回复：静默忽略。
@@ -78,7 +83,7 @@ public sealed class CommandRouterGrpcService(
 
         var response = await callbackExecutionService.ExecuteAsync(new CallbackRequest
         {
-            Platform = BotPlatform.Qq,
+            Platform = platform,
             BotInstanceId = request.BotInstanceId,
             ChatId = request.ChatId,
             UserId = request.UserId,
@@ -87,8 +92,16 @@ public sealed class CommandRouterGrpcService(
             Payload = payload
         }, context.CancellationToken);
 
-        return await qqMenuConverter.ToQqAsync(response, request.ChatType, context.CancellationToken);
+        return await RenderAsync(response, platform, request.ChatType, context.CancellationToken);
     }
+
+    private Task<CommandResponse> RenderAsync(CommandResponse response, BotPlatform platform, BotChatType chatType, CancellationToken cancellationToken)
+        => platform switch
+        {
+            BotPlatform.QqOfficial => qqMenuConverter.ToOfficialQqAsync(response, chatType, cancellationToken),
+            BotPlatform.Qq => qqMenuConverter.ToQqAsync(response, chatType, cancellationToken),
+            _ => Task.FromResult(response)
+        };
 
     private static CommandResponse SilentQq() => new() { Qq = new QqResponse() };
 

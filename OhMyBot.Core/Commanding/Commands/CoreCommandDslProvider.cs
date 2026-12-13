@@ -208,7 +208,7 @@ public sealed class CoreCommandDslProvider(
     {
         var elapsed = timeProvider.GetElapsedTime(context.StartedAt);
         var elapsedMs = elapsed.Ticks / TimeSpan.TicksPerMillisecond;
-        var response = context.Request.Platform == BotPlatform.Qq
+        var response = context.Request.Platform is BotPlatform.Qq or BotPlatform.QqOfficial
             ? CommandResponses.Qq(context.Identity, $"Pong！Core 响应耗时 {elapsedMs}ms")
             : CommandResponses.TelegramPlain(context.Identity, $"Pong！Core：{elapsedMs}ms", context.Request.MessageId);
         return Task.FromResult(response);
@@ -237,7 +237,7 @@ public sealed class CoreCommandDslProvider(
 
             await linkTokenStore.SetAsync(token, payload, _linkTokenOptions.TokenTtl, cancellationToken);
             var ttlSeconds = (int)_linkTokenOptions.TokenTtl.TotalSeconds;
-            return currentIdentity.Platform == BotPlatform.Qq
+            return currentIdentity.Platform is BotPlatform.Qq or BotPlatform.QqOfficial
                 ? CommandResponses.Qq(
                     currentIdentity,
                     $"绑定令牌：{token}\n有效期 {ttlSeconds / 60} 分钟。请在另一平台发送 /link {token} 完成绑定。")
@@ -287,7 +287,7 @@ public sealed class CoreCommandDslProvider(
         await mergeService.MergeAsync(mergedUser, retainedUser, cancellationToken);
         await identityService.CacheUserIdentitiesAsync(retainedUser, cancellationToken);
         await linkTokenStore.RemoveAsync(incomingToken, cancellationToken);
-        return currentIdentity.Platform == BotPlatform.Qq
+        return currentIdentity.Platform is BotPlatform.Qq or BotPlatform.QqOfficial
             ? CommandResponses.Qq(currentIdentity, "绑定成功。")
             : CommandResponses.TelegramPlain(currentIdentity, "账号绑定成功。", context.Request.MessageId);
     }
@@ -300,6 +300,11 @@ public sealed class CoreCommandDslProvider(
         var requestedUser = context.Request.Args.Count > 0
             ? context.Request.Args[0].Trim()
             : context.Request.ReplyToUserId.Trim();
+
+        if (callerIsAdmin && !string.IsNullOrWhiteSpace(requestedUser)
+            && context.Request.Platform == BotPlatform.QqOfficial
+            && !QqOfficialUserId.IsSameApp(context.Identity.PlatformUserId, requestedUser))
+            return CommandResponses.Error("UserNotFound", "请使用当前官方机器人的完整用户标识。", context);
 
         var profile = callerIsAdmin && !string.IsNullOrWhiteSpace(requestedUser)
             ? await FindProfileAsync(dbContext, context.Request.Platform, requestedUser, context.CancellationToken)
@@ -321,9 +326,9 @@ public sealed class CoreCommandDslProvider(
 
     private static CommandResponse RenderUserInfo(CommandContext context, UserInfoView view)
     {
-        if (context.Request.Platform == BotPlatform.Qq)
+        if (context.Request.Platform is BotPlatform.Qq or BotPlatform.QqOfficial)
         {
-            var identity = view.Identities.FirstOrDefault(item => item.Platform == BotPlatform.Qq)
+            var identity = view.Identities.FirstOrDefault(item => item.Platform == context.Request.Platform)
                 ?? view.Identities.FirstOrDefault();
             var lines = new List<string>();
             if (identity is not null && !string.IsNullOrWhiteSpace(identity.Uid))
@@ -388,6 +393,10 @@ public sealed class CoreCommandDslProvider(
             return CommandResponses.Error("SetPrivilegeTargetMissing", "请回复用户消息，或提供 uid / @user。", context);
         }
 
+        if (context.Request.Platform == BotPlatform.QqOfficial
+            && (context.Request.Args.Count > 1 || !QqOfficialUserId.IsSameApp(context.Identity.PlatformUserId, requestedUser)))
+            return CommandResponses.Error("UserNotFound", "请 @ 一位成员、回复其消息，或使用对方在当前机器人 /info 中的完整 UID。不能使用 QQ 号。", context);
+
         await using var scope = scopeFactory.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<SetPrivilegeService>();
         var callbackStore = scope.ServiceProvider.GetRequiredService<CallbackActionStore>();
@@ -395,7 +404,7 @@ public sealed class CoreCommandDslProvider(
         if (target is null)
         {
             // uid 不存在：纯数字 uid 允许就地授权（选完权限、apply 时才建档），@用户名无法凭空建档，仍报未找到。
-            if (!IsNumericUid(requestedUser))
+            if (!SetPrivilegeService.IsCreatableUid(context.Request.Platform, requestedUser))
             {
                 return CommandResponses.Error("UserNotFound", $"未找到用户：{requestedUser}", context);
             }
@@ -420,11 +429,13 @@ public sealed class CoreCommandDslProvider(
             return CommandResponses.Error("PrivilegeDenied", "Insufficient privilege.", context);
         }
 
+        var display = target.Platform == BotPlatform.QqOfficial && target.DisplayName != target.Uid
+            ? $"{target.DisplayName} ({target.Uid})" : target.DisplayName;
         var response = CommandResponses.Text(
-            $"`{target.DisplayName}` 当前权限: `{SetPrivilegeService.FormatPrivilege(target.CurrentPrivilege)}`",
+            $"`{display}` 当前权限: `{SetPrivilegeService.FormatPrivilege(target.CurrentPrivilege)}`",
             context);
 
-        // 追加权限选择按钮；QQ 无原生按钮，会在 gRPC 边界由 QqMenuConverter 转成回复序号的编号菜单。
+        // OneBot 使用编号菜单，官方 QQ 保留原生按钮。
         foreach (var row in allowedPrivileges.Chunk(2))
         {
             var buttonRow = new ResponseButtonRow();
@@ -461,12 +472,6 @@ public sealed class CoreCommandDslProvider(
         Span<byte> bytes = stackalloc byte[16];
         RandomNumberGenerator.Fill(bytes);
         return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
-
-    // 纯数字 uid（QQ/Telegram 的平台 uid 形态）；@用户名等非数字 token 不允许就地建档。
-    private static bool IsNumericUid(string value)
-    {
-        return value.Length > 0 && value.All(char.IsDigit);
     }
 
     private static IdentityView ToIdentityView(PlatformUserProfile profile)
@@ -534,7 +539,7 @@ public sealed class CoreCommandDslProvider(
             .AsNoTracking()
             .FirstOrDefaultAsync(
                 profile => profile.Platform == platform
-                    && (searchByUsernameOnly
+                    && (platform == BotPlatform.QqOfficial ? profile.Uid == normalized : searchByUsernameOnly
                         ? profile.Username != null && profile.Username.ToLower() == normalizedUsername
                         : profile.Uid == normalized
                             || profile.Username != null && profile.Username.ToLower() == normalizedUsername),

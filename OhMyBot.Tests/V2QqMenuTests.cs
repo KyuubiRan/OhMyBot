@@ -12,6 +12,28 @@ namespace OhMyBot.Tests;
 public sealed class V2QqMenuTests
 {
     [TestMethod]
+    public async Task OfficialQQMenuBindingsAreIsolatedByPlatformAndBotInstance()
+    {
+        var store = NewStore();
+        var official = await store.PutTokenAsync(["official"]);
+        Assert.IsTrue(await store.BindAsync("chat", "message", "user", BotChatType.Private, official,
+            platform: BotPlatform.QqOfficial, botInstanceId: "bot-one"));
+        Assert.AreEqual("official", await store.ResolveAsync("chat", null, "user", BotChatType.Private, 0,
+            platform: BotPlatform.QqOfficial, botInstanceId: "bot-one"));
+        Assert.IsNull(await store.ResolveAsync("chat", "message", "user", BotChatType.Private, 0));
+        Assert.IsNull(await store.ResolveAsync("chat", "message", "user", BotChatType.Private, 0,
+            platform: BotPlatform.QqOfficial, botInstanceId: "bot-two"));
+        Assert.IsNull(await store.ResolveAsync("chat", "message", "user", BotChatType.Private, 0,
+            platform: BotPlatform.QqOfficial));
+
+        var legacy = await store.PutTokenAsync(["legacy"]);
+        await store.BindAsync("chat", "message", "user", BotChatType.Private, legacy);
+        Assert.AreEqual("legacy", await store.ResolveAsync("chat", null, "user", BotChatType.Private, 0));
+        Assert.AreEqual("official", await store.ResolveAsync("chat", "message", "user", BotChatType.Private, 0,
+            platform: BotPlatform.QqOfficial, botInstanceId: "bot-one"));
+    }
+
+    [TestMethod]
     public async Task ConverterRendersTelegramButtonsAsNumberedMenuAndStoresPayloads()
     {
         var store = NewStore();

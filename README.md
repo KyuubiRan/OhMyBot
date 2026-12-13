@@ -2,7 +2,7 @@
 
 .NET 10 多平台机器人核心、宿主与 Gateway。
 
-本仓库只包含平台无关的 Core、可执行 Host、跨进程 Contracts、Telegram/QQ Gateway、OneBot V11 协议库和插件公共 API。具体集成插件已经拆分到独立仓库：
+本仓库包含平台无关的 Core、可执行 Host、跨进程 Contracts、Telegram/QQ Gateway、OneBot V11 和 QQ 官方 Bot 协议库以及插件公共 API。具体集成插件已经拆分到独立仓库：
 
 - 公开插件仓库：<https://github.com/KyuubiRan/OhMyBot.Plugins>
 
@@ -14,6 +14,7 @@
 - `OhMyBot.Contracts`：gRPC、DTO 和消息事件契约。
 - `OhMyBot.TelegramGateway` / `OhMyBot.QQGateway`：平台接入层。
 - `OhMyBot.OneBotV11`：QQ Gateway 使用的 OneBot V11 协议库。
+- `OhMyBot.QQBot`：独立 QQ 官方 API v2 协议库，提供 Access Token、REST 消息接口、事件模型和 Ed25519 Webhook 验签。
 - `OhMyBot.Tests`：Core、Host、Gateway 和协议测试。
 
 ## 构建与测试
@@ -47,6 +48,14 @@ dotnet run --project OhMyBot.Core.Host/OhMyBot.Core.Host.csproj -- --remote-cons
 ```
 
 远程控制台连接时默认回放最近 100 条日志。输入 `history` 可继续加载前 100 条，或用 `history <数量>` 指定本次加载条数（1-1000）。
+
+## QQ 官方 Bot 接入
+
+独立协议库与统一网关的配置分别见 [QQBot](OhMyBot.QQBot/README.md) 和 [QQGateway](OhMyBot.QQGateway/README.md)。`QQ:Mode` 可选 `OneBot`、`Official`、`Both`，默认保留原 OneBot 行为。官方模式使用独立的 `QqOfficial` 平台及 AppID 范围的 OpenID，通过原生按钮复用 TG 面板的行列与 Core 回调，并支持数字菜单降级。需要合并账号时仍通过 `/link` 显式绑定；控制台 `user`、`pushmsg` 的平台参数接受 `qqofficial`。
+
+新路由默认可包含 `QQOfficial`；已有 `routes/route.json` 的平台白名单会继续生效。为现有命令开放官方 QQ 时，在对应 `supportPlatforms` 数组显式追加 `QQOfficial`，同时确保插件声明支持 `PluginSupportedPlatforms.QQOfficial` 或 `All`。仅声明 `QQ` 的 OneBot 专用插件不会自动开放到官方 QQ；已有插件需用新的公共 API 重新构建后才能获得 `All` 的新增平台标记。
+
+Core 新增独立官方 QQ 通知投递地址，数据库升级使用生成的 `AddQQOfficialNotificationEndpoints` migration，仅增加两个可空列；在部署新 Core 前备份数据库并与网关、插件公共程序集一起升级。真实联调还需要开发者平台的 AppID/AppSecret 和匹配接入方式的网络配置。
 
 ## 插件开发
 

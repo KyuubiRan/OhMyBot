@@ -13,6 +13,11 @@
 /OhMyBot.Core.Host/appsettings.json
 /OhMyBot.TelegramGateway/appsettings.json
 /OhMyBot.QQGateway/appsettings.json
+/OhMyBot.QQGateway/appsettings.*.json
+!/OhMyBot.QQGateway/appsettings.template.json
+/OhMyBot.QQOfficialGateway/appsettings.json
+/OhMyBot.QQOfficialGateway/appsettings.*.json
+!/OhMyBot.QQOfficialGateway/appsettings.template.json
 /OhMyBot.Tests/appsettings.Test.json
 /OhMyBot.Core.Host/routes/route.json
 /managed-task-state.json*

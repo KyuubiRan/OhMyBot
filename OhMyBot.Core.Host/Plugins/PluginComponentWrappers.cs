@@ -122,6 +122,11 @@ internal static class PluginSupportedPlatformExtensions
             result |= SupportedPlatforms.QQ;
         }
 
+        if (platforms.HasFlag(PluginSupportedPlatforms.QQOfficial))
+        {
+            result |= SupportedPlatforms.QQOfficial;
+        }
+
         return result;
     }
 
@@ -130,6 +135,7 @@ internal static class PluginSupportedPlatformExtensions
         {
             BotPlatform.Telegram => platforms.HasFlag(PluginSupportedPlatforms.Telegram),
             BotPlatform.Qq => platforms.HasFlag(PluginSupportedPlatforms.QQ),
+            BotPlatform.QqOfficial => platforms.HasFlag(PluginSupportedPlatforms.QQOfficial),
             _ => false
         };
 }

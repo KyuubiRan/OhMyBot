@@ -13,7 +13,7 @@ using OhMyBot.OneBotV11.Transport;
 namespace OhMyBot.QQGateway;
 
 // 订阅 OneBot 消息事件，将 QQ 私聊/群消息转成命令请求交给 Core，再把结果发回。
-// QQ 无官方可点击按钮，交互改用「编号文本菜单 + 回复序号」：Core 产出编号菜单纯文本，
+// OneBot V11 不提供原生按钮，交互使用「编号文本菜单 + 回复序号」：Core 产出编号菜单纯文本，
 // 网关发出后把「消息 id -> 选项」绑定进 Core Redis；用户回复序号时再交给 Core 执行选择。
 public sealed class QQUpdateHandler(
     QQCommandGateway gateway,

@@ -4,6 +4,7 @@ using OhMyBot.Contracts.Events;
 using OhMyBot.Contracts.Grpc;
 using OhMyBot.Contracts.Messaging;
 using RabbitMQ.Client;
+using OhMyBot.Core.Commanding.Qq;
 
 namespace OhMyBot.Core.Infrastructure.Messaging;
 
@@ -15,7 +16,8 @@ namespace OhMyBot.Core.Infrastructure.Messaging;
 public sealed class RabbitMqNotificationPublisher(
     IOptions<RabbitMqOptions> options,
     TimeProvider timeProvider,
-    ILogger<RabbitMqNotificationPublisher> logger) :
+    ILogger<RabbitMqNotificationPublisher> logger,
+    QqMenuConverter? qqMenuConverter = null) :
     INotificationPublisher,
     ICommandProgressPublisher,
     IPlatformRequestDecisionPublisher,
@@ -55,6 +57,23 @@ public sealed class RabbitMqNotificationPublisher(
         await PublishAsync(BotPlatform.Telegram, botInstanceId, chatId, messages, null, cancellationToken);
     }
 
+    public async Task PublishInteractiveAsync(
+        BotPlatform platform,
+        string botInstanceId,
+        string chatId,
+        IReadOnlyList<string> messages,
+        IReadOnlyList<BotNotificationKeyboard?>? keyboards,
+        IReadOnlyList<string>? menuTokens = null,
+        IReadOnlyList<string>? fallbackMessages = null,
+        CancellationToken cancellationToken = default)
+    {
+        var notification = BotNotificationEvent.Create(platform, botInstanceId, chatId, messages,
+            timeProvider.GetUtcNow(), menuTokens, keyboards, fallbackMessages);
+        if (qqMenuConverter is not null)
+            notification = await qqMenuConverter.ToOfficialNotificationAsync(notification, cancellationToken);
+        await PublishCoreAsync(notification.Type, notification, platform, cancellationToken);
+    }
+
     public async Task PublishProgressAsync(
         BotPlatform platform,
         string botInstanceId,
@@ -72,6 +91,22 @@ public sealed class RabbitMqNotificationPublisher(
             messageKey,
             editMessageId,
             timeProvider.GetUtcNow());
+        await PublishCoreAsync(notification.Type, notification, platform, cancellationToken);
+    }
+
+    public async Task PublishProgressWithSourceAsync(
+        BotPlatform platform,
+        string botInstanceId,
+        string chatId,
+        string message,
+        string messageKey,
+        string? editMessageId = null,
+        string? sourceMessageId = null,
+        string? sourceEventId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var notification = BotNotificationEvent.Progress(platform, botInstanceId, chatId, message, messageKey,
+            editMessageId, timeProvider.GetUtcNow(), sourceMessageId, sourceEventId);
         await PublishCoreAsync(notification.Type, notification, platform, cancellationToken);
     }
 

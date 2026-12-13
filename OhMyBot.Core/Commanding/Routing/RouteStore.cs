@@ -368,7 +368,7 @@ public sealed class RouteStore(
     {
         if (platforms is SupportedPlatforms.All)
         {
-            return ["Telegram", "QQ"];
+            return ["Telegram", "QQ", "QQOfficial"];
         }
 
         var names = new List<string>();
@@ -380,6 +380,11 @@ public sealed class RouteStore(
         if (platforms.HasFlag(SupportedPlatforms.QQ))
         {
             names.Add("QQ");
+        }
+
+        if (platforms.HasFlag(SupportedPlatforms.QQOfficial))
+        {
+            names.Add("QQOfficial");
         }
 
         return names.ToArray();

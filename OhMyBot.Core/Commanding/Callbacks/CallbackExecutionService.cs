@@ -96,7 +96,9 @@ public sealed class CallbackExecutionService
             : new CommandProgressReporter(
                 commandRequest,
                 _progressPublisher,
-                request.Platform == BotPlatform.Telegram ? request.MessageId : null);
+                request.Platform == BotPlatform.Telegram ? request.MessageId : null,
+                request.Platform == BotPlatform.QqOfficial && !string.IsNullOrWhiteSpace(request.CallbackQueryId)
+                    ? request.CallbackQueryId : null);
         var context = new CommandContext(commandRequest, identity, _timeProvider.GetTimestamp(), cancellationToken)
         {
             Progress = progress
@@ -244,7 +246,8 @@ public sealed class CallbackExecutionService
         CancellationToken cancellationToken)
     {
         var data = CallbackActionStore.ReadData<SetPrivilegeCallbackData>(action);
-        if (data is null)
+        if (data is null || data.Platform != context.Identity.Platform
+            || data.Platform == BotPlatform.QqOfficial && !QqOfficialUserId.IsSameApp(context.Identity.PlatformUserId, data.Uid))
         {
             return PluginCallbackResponses.Error(context.Identity, editMessageId, "按钮数据无效。");
         }

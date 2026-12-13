@@ -20,7 +20,7 @@ public static class CommandResponses
     public static CommandResponse Text(string text, ResolvedIdentity identity, string? replyToMessageId = null)
     {
         var response = Envelope(identity);
-        if (identity.Platform == BotPlatform.Qq)
+        if (identity.Platform is BotPlatform.Qq or BotPlatform.QqOfficial)
         {
             response.Qq = new QqResponse();
             var plain = MarkdownV2.StripMarks(text);
@@ -53,7 +53,7 @@ public static class CommandResponses
     public static CommandResponse Silent(ResolvedIdentity identity)
     {
         var response = Envelope(identity);
-        if (identity.Platform == BotPlatform.Qq)
+        if (identity.Platform is BotPlatform.Qq or BotPlatform.QqOfficial)
         {
             response.Qq = new QqResponse();
         }
@@ -78,7 +78,7 @@ public static class CommandResponses
         int code = 1)
     {
         var response = Envelope(identity, code, errorCode);
-        if (identity.Platform == BotPlatform.Qq)
+        if (identity.Platform is BotPlatform.Qq or BotPlatform.QqOfficial)
         {
             response.Qq = new QqResponse();
             var text = string.IsNullOrWhiteSpace(message) ? errorCode : message;
@@ -293,14 +293,26 @@ public static class TelegramResponseExtensions
             return;
         }
 
-        var text = response.PlatformResponseCase == CommandResponse.PlatformResponseOneofCase.Qq
-            ? response.Qq.Messages.FirstOrDefault()?.Text ?? string.Empty
-            : string.Empty;
-
-        // 赋值 Telegram 会自动清空 oneof 里的 Qq 分支。
-        response.Telegram = new TelegramResponse
+        var telegram = new TelegramResponse();
+        if (response.PlatformResponseCase == CommandResponse.PlatformResponseOneofCase.Qq)
         {
-            Messages = { new TelegramMessage { Text = text, ParseMode = TelegramParseMode.None } }
-        };
+            foreach (var source in response.Qq.Messages)
+            {
+                var message = new TelegramMessage { Text = source.Text, ParseMode = TelegramParseMode.None };
+                message.ButtonRows.AddRange(source.ButtonRows.Select(row => row.Clone()));
+                if (source.Attachment is { } attachment)
+                {
+                    if (attachment.IsSticker)
+                        message.Sticker = new TelegramSticker { FileName = attachment.FileName, ContentType = attachment.ContentType, Content = attachment.Content };
+                    else
+                        message.Document = new TelegramDocument { FileName = attachment.FileName, ContentType = attachment.ContentType, Content = attachment.Content };
+                }
+                telegram.Messages.Add(message);
+            }
+        }
+        if (telegram.Messages.Count == 0)
+            telegram.Messages.Add(new TelegramMessage { ParseMode = TelegramParseMode.None });
+        // 赋值 Telegram 会自动清空 oneof 里的 Qq 分支。
+        response.Telegram = telegram;
     }
 }

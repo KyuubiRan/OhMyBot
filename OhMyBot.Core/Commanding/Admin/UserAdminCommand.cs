@@ -19,7 +19,7 @@ public sealed class UserAdminCommand(
         [],
         [
             new AdminCommandOptionDefinition("-id, --id", "specify core user id"),
-            new AdminCommandOptionDefinition("-p, --platform", "specify platform: telegram, qq"),
+            new AdminCommandOptionDefinition("-p, --platform", "specify platform: telegram, qq, qqofficial"),
             new AdminCommandOptionDefinition("-uid, --uid", "specify platform user id, required with platform"),
             new AdminCommandOptionDefinition("-sp, --set-priv", $"set privileges: {UserPrivilegeNames.SupportedValues}"),
             new AdminCommandOptionDefinition("-gp, --get-priv", "get privileges")
@@ -111,12 +111,18 @@ public sealed class UserAdminCommand(
 
         if (!TryParsePlatform(platformValue!, out var platform))
         {
-            return UserSelector.Invalid("Invalid platform. Supported values: telegram, qq.");
+            return UserSelector.Invalid("Invalid platform. Supported values: telegram, qq, qqofficial.");
         }
 
-        return string.IsNullOrWhiteSpace(platformUserId)
-            ? UserSelector.Invalid("Platform user id cannot be empty.")
-            : UserSelector.ByPlatform(platform, platformUserId.Trim());
+        if (string.IsNullOrWhiteSpace(platformUserId))
+            return UserSelector.Invalid("Platform user id cannot be empty.");
+
+        if (platform == BotPlatform.QqOfficial && !QqOfficialUserId.IsValid(platformUserId.Trim()))
+        {
+            return UserSelector.Invalid("Expected qqbot:<AppID>:user:<OpenID> or qqbot:<AppID>:guild-user:<ID>.");
+        }
+
+        return UserSelector.ByPlatform(platform, platformUserId.Trim());
     }
 
     private async Task<AdminCommandResult> GetUserByIdAsync(long coreUserId, CancellationToken cancellationToken)
@@ -259,6 +265,7 @@ public sealed class UserAdminCommand(
         {
             "telegram" or "tg" => BotPlatform.Telegram,
             "qq" => BotPlatform.Qq,
+            "qqofficial" or "qq-official" or "qqbot" => BotPlatform.QqOfficial,
             _ => BotPlatform.Unspecified
         };
 
@@ -296,6 +303,7 @@ public sealed class UserAdminCommand(
         {
             BotPlatform.Telegram => "telegram",
             BotPlatform.Qq => "qq",
+            BotPlatform.QqOfficial => "qqofficial",
             _ => "unspecified"
         };
     }

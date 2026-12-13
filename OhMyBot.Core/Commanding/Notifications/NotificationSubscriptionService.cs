@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using OhMyBot.Contracts.Grpc;
 using OhMyBot.Core.Infrastructure.Data;
 using OhMyBot.Core.Infrastructure.Data.Entities;
@@ -23,8 +24,12 @@ public interface INotificationSubscriptionService
 
 public sealed class NotificationSubscriptionService(
     CoreDbContext dbContext,
-    TimeProvider timeProvider) : INotificationSubscriptionService
+    TimeProvider timeProvider,
+    IOptions<NotificationOptions>? options = null) : INotificationSubscriptionService
 {
+    private readonly NotificationPlatformFlags _deliveryPlatforms =
+        options?.Value.DeliveryPlatforms ?? NotificationPlatformFlags.All;
+
     public async Task<HashSet<long>> GetEnabledTargetIdsAsync(
         long coreUserId,
         BotPlatform platform,
@@ -46,7 +51,7 @@ public sealed class NotificationSubscriptionService(
             .ToHashSet();
     }
 
-    private static readonly BotPlatform[] NotifiablePlatforms = [BotPlatform.Telegram, BotPlatform.Qq];
+    private static readonly BotPlatform[] NotifiablePlatforms = [BotPlatform.Telegram, BotPlatform.Qq, BotPlatform.QqOfficial];
 
     public async Task<List<NotificationDelivery>> ListEnabledDeliveriesByTargetAsync(
         string notificationType,
@@ -66,7 +71,7 @@ public sealed class NotificationSubscriptionService(
         {
             foreach (var platform in NotifiablePlatforms)
             {
-                if (HasPlatform(subscription.EnabledPlatforms, ToFlag(platform))
+                if (HasPlatform(subscription.EnabledPlatforms & (int)_deliveryPlatforms, ToFlag(platform))
                     && ToEndpoint(subscription, platform) is { } endpoint)
                 {
                     deliveries.Add(new NotificationDelivery(
@@ -239,6 +244,7 @@ public sealed class NotificationSubscriptionService(
         {
             BotPlatform.Telegram => NotificationPlatformFlags.Telegram,
             BotPlatform.Qq => NotificationPlatformFlags.QQ,
+            BotPlatform.QqOfficial => NotificationPlatformFlags.QQOfficial,
             _ => NotificationPlatformFlags.None
         };
     }
@@ -278,6 +284,10 @@ public sealed class NotificationSubscriptionService(
                 subscription.QqBotInstanceId = botInstanceId;
                 subscription.QqChatId = chatId;
                 break;
+            case BotPlatform.QqOfficial:
+                subscription.QqOfficialBotInstanceId = botInstanceId;
+                subscription.QqOfficialChatId = chatId;
+                break;
         }
     }
 
@@ -291,6 +301,9 @@ public sealed class NotificationSubscriptionService(
             BotPlatform.Qq when !string.IsNullOrWhiteSpace(subscription.QqBotInstanceId)
                 && !string.IsNullOrWhiteSpace(subscription.QqChatId)
                 => new NotificationEndpoint(subscription.QqBotInstanceId, subscription.QqChatId),
+            BotPlatform.QqOfficial when !string.IsNullOrWhiteSpace(subscription.QqOfficialBotInstanceId)
+                && !string.IsNullOrWhiteSpace(subscription.QqOfficialChatId)
+                => new NotificationEndpoint(subscription.QqOfficialBotInstanceId, subscription.QqOfficialChatId),
             _ => null
         };
     }

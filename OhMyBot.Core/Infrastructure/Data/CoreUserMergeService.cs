@@ -152,6 +152,8 @@ public sealed partial class CoreUserMergeService(
             target.TelegramChatId ??= source.TelegramChatId;
             target.QqBotInstanceId ??= source.QqBotInstanceId;
             target.QqChatId ??= source.QqChatId;
+            target.QqOfficialBotInstanceId ??= source.QqOfficialBotInstanceId;
+            target.QqOfficialChatId ??= source.QqOfficialChatId;
             target.UpdatedAt = now;
             dbContext.NotificationSubscriptions.Remove(source);
         }

@@ -25,5 +25,12 @@ public enum NotificationPlatformFlags
     None = 0,
     Telegram = 1,
     QQ = 2,
-    All = Telegram | QQ
+    QQOfficial = 4,
+    All = Telegram | QQ | QQOfficial
+}
+
+public sealed class NotificationOptions
+{
+    // 停用网关时暂停向对应队列投递，保留用户的订阅和投递地址。
+    public NotificationPlatformFlags DeliveryPlatforms { get; set; } = NotificationPlatformFlags.All;
 }

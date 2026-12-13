@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using OhMyBot.Contracts.Grpc;
 using OhMyBot.Core.Infrastructure.Data;
 using OhMyBot.Core.Infrastructure.Data.Entities;
+using OhMyBot.Core.Infrastructure.Identity;
 
 namespace OhMyBot.Core.Infrastructure.UserProfiles;
 
@@ -22,7 +23,8 @@ public sealed class PlatformUserProfileService(
 
     private async Task RecordAsync(UserProfileUpdate incoming, CancellationToken cancellationToken)
     {
-        if (incoming.Platform is BotPlatform.Unspecified || string.IsNullOrWhiteSpace(incoming.Uid))
+        if (incoming.Platform is BotPlatform.Unspecified || string.IsNullOrWhiteSpace(incoming.Uid)
+            || incoming.Platform == BotPlatform.QqOfficial && !QqOfficialUserId.IsValid(incoming.Uid))
         {
             return;
         }

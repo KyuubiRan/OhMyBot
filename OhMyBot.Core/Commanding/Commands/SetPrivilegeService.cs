@@ -23,6 +23,9 @@ public sealed class SetPrivilegeService(
         }
 
         var normalized = requestedUser.Trim();
+        if (platform == BotPlatform.QqOfficial && !QqOfficialUserId.IsValid(normalized))
+            return null;
+
         var username = normalized.StartsWith('@')
             ? normalized.Substring(1)
             : normalized;
@@ -34,7 +37,7 @@ public sealed class SetPrivilegeService(
             .ThenInclude(user => user.PlatformProfiles)
             .FirstOrDefaultAsync(
                 item => item.Platform == platform
-                    && (searchByUsernameOnly
+                    && (platform == BotPlatform.QqOfficial ? item.Uid == normalized : searchByUsernameOnly
                         ? item.Username != null && item.Username.ToLower() == normalizedUsername
                         : item.Uid == normalized
                             || item.Username != null && item.Username.ToLower() == normalizedUsername),
@@ -51,6 +54,9 @@ public sealed class SetPrivilegeService(
         UserPrivilege newPrivilege,
         CancellationToken cancellationToken)
     {
+        if (platform == BotPlatform.QqOfficial && !QqOfficialUserId.IsValid(targetUid))
+            return SetPrivilegeResult.Missing();
+
         var target = await dbContext.PlatformUserProfiles
             .Include(item => item.CoreUser!)
             .ThenInclude(user => user.PlatformProfiles)
@@ -63,7 +69,7 @@ public sealed class SetPrivilegeService(
         {
             // uid 不存在则就地建档（仅纯数字 uid，避免把 @用户名/误输入建成脏档）。
             // 昵称/用户名此刻留空，等该用户后续有消息进来时由 record 路由补齐。
-            if (!IsCreatableUid(targetUid))
+            if (!IsCreatableUid(platform, targetUid))
             {
                 return SetPrivilegeResult.Missing();
             }
@@ -144,10 +150,10 @@ public sealed class SetPrivilegeService(
         }
     }
 
-    // 仅纯数字 uid 允许就地建档：QQ/Telegram 的平台 uid 都是数字，@用户名或误输入不该造档。
-    private static bool IsCreatableUid(string uid)
+    // 官方 QQ 的 OpenID 只能来自已有的、带 AppID 的档案。
+    internal static bool IsCreatableUid(BotPlatform platform, string uid)
     {
-        return !string.IsNullOrEmpty(uid) && uid.All(char.IsDigit);
+        return platform is BotPlatform.Qq or BotPlatform.Telegram && !string.IsNullOrEmpty(uid) && uid.All(char.IsAsciiDigit);
     }
 
     private static SetPrivilegeTarget ToTarget(PlatformUserProfile profile)

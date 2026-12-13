@@ -119,5 +119,10 @@ public sealed class CoreIdentityService(
         {
             throw new InvalidOperationException("UserId is required.");
         }
+
+        if (request.Platform == BotPlatform.QqOfficial && !QqOfficialUserId.IsValid(request.UserId))
+        {
+            throw new InvalidOperationException("Official QQ requires an AppID-scoped user ID.");
+        }
     }
 }

@@ -53,6 +53,8 @@ public class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbContext(
             builder.Property(subscription => subscription.TelegramChatId).HasMaxLength(128);
             builder.Property(subscription => subscription.QqBotInstanceId).HasMaxLength(128);
             builder.Property(subscription => subscription.QqChatId).HasMaxLength(128);
+            builder.Property(subscription => subscription.QqOfficialBotInstanceId).HasMaxLength(128);
+            builder.Property(subscription => subscription.QqOfficialChatId).HasMaxLength(128);
             builder.Property(subscription => subscription.CreatedAt).IsRequired();
             builder.Property(subscription => subscription.UpdatedAt).IsRequired();
 
