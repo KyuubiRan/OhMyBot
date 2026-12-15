@@ -6,7 +6,7 @@ internal sealed class PluginHostServices(
     IServiceProvider services,
     Func<string, PluginHandle?> findPlugin) : IPluginHostServices
 {
-    public IServiceProvider Services { get; } = services;
+    public IServiceProvider Services { get; } = new PluginHostServiceProvider(services);
 
     public object GetExport(string pluginId, Type contractType)
     {
